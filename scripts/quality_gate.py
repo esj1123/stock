@@ -427,13 +427,20 @@ def snapshot_markdown_outside_auto(vault_root: Path) -> dict[str, str]:
     return snapshot
 
 
-def changed_entries(before: dict[str, object], after: dict[str, object]) -> list[str]:
+def changed_entries(
+    before: dict[str, object],
+    after: dict[str, object],
+    *,
+    include_added: bool = True,
+) -> list[str]:
     changed = []
     for key, old_value in before.items():
         if key not in after:
             changed.append(f"{key} removed")
         elif after[key] != old_value:
             changed.append(key)
+    if include_added:
+        changed.extend(f"{key} added" for key in sorted(set(after) - set(before)))
     return changed
 
 
@@ -2163,7 +2170,11 @@ def quality_gate(vault_root: Path) -> int:
     else:
         write_result(results, "raw immutable mtime/size", "PASS", f"{len(raw_before)} raw files unchanged.")
 
-    md_changes = changed_entries(md_before, snapshot_markdown_outside_auto(vault_root))
+    md_changes = changed_entries(
+        md_before,
+        snapshot_markdown_outside_auto(vault_root),
+        include_added=False,
+    )
     if md_changes:
         write_result(results, "AUTO-GENERATED outside-block guard", "FAIL", "; ".join(md_changes[:10]))
     else:

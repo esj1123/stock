@@ -106,6 +106,13 @@ def test_quality_gate_live_vault_actual_write_guard_contract(tmp_path: Path):
 def test_quality_gate_fake_live_contract_covers_qa_rollup_evidence_counts(tmp_path: Path):
     assert live_vault_actual_write_guard_findings(tmp_path) == []
 
+def test_changed_entries_flags_added_raw_file_by_default():
+    before = {"existing.xlsx": (1, 10)}
+    after = {"existing.xlsx": (1, 10), "new_raw.xlsx": (2, 20)}
+
+    assert changed_entries(before, after) == ["new_raw.xlsx added"]
+    assert changed_entries(before, after, include_added=False) == []
+
 def test_quality_gate_duplicate_overseas_uses_canonical_key():
     findings = duplicate_overseas_holding_findings([
         {"ticker": "US88160R1014", "security_name": "테슬라", "market": "US", "source_file_type": "holdings"},
