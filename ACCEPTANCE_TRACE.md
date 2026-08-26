@@ -87,8 +87,32 @@
 | STK-AT-65 | quality_gate | New QuickAdd import reports must summarize current `main.py` markers, require exit code 0 plus `[done]`, use `schema_version: 2`, keep unexecuted action counts null, and omit legacy note counters. | `00_Config/QuickAdd/Stock_Command_Center.js`, `70_Imports/scripts/tests/test_quality_gate.py::test_quickadd_report_schema_v2_uses_current_cli_markers`, canonical Node preflight and Node `--check` in `VERIFICATION.md` | PASS | 2026-08-18 | Current fields are `raw_file_count`, `parsed_row_count`, `duplicate_rows_removed_count`, `unclassified_row_count`, and `qa_exception_count`; historical log files are not rewritten. Node absence is a verification failure rather than a skipped QuickAdd contract check. |
 | STK-AT-66 | repo_hygiene | Every quality-gate subprocess must preserve the caller environment while disabling Python bytecode cache writes. | `scripts/quality_gate.py::run_command`, `70_Imports/scripts/tests/test_quality_gate.py::test_run_command_preserves_environment_and_prevents_python_cache_artifacts`, repository cache scan | PASS | 2026-08-18 | `PYTHONDONTWRITEBYTECODE=1` is added to a copy of the caller environment; exit code and combined stdout behavior are unchanged. Synthetic Python import and pytest subprocesses leave no `__pycache__`, `.pytest_cache`, or `.pyc`. |
 | STK-AT-67 | repo_hygiene | The monolithic pipeline test suite must be split by domain without losing or changing existing tests, helpers, fixtures, or schema constants. | `70_Imports/scripts/tests/conftest.py`, `support.py`, `test_importer.py`, `test_portfolio_model.py`, `test_obsidian_writer.py`, `test_qa_checker.py`, `test_live_write_gate.py`, `test_quality_gate.py`, `test_marker_migration.py`; pre/post collect and AST comparison | PASS | 2026-08-18 | Original 288 test function names are preserved once each; parametrized node IDs are 291/291 equivalent; all 327 original test/helper functions and 11 schema constants are AST-equivalent; nine shared helpers are each used by at least two modules; existing FX test files remain unchanged. |
+| STK-AT-68 | safety_contract | Raw immutability comparison must treat a newly added raw entry as a change by default; existing Markdown comparison may opt out explicitly without weakening the raw guard. | `scripts/quality_gate.py::changed_entries`, `70_Imports/scripts/tests/test_quality_gate.py::test_changed_entries_flags_added_raw_file_by_default`, local commit `bc04f9f2e7d3e0efd7527254fe2cf9eccdfe7cc2`, 2026-08-26 write-free focused check | PASS | 2026-08-26 | The default returns `<name> added`; the Markdown call site explicitly uses `include_added=False`. The 2026-08-23 350-test/19-check result is historical validation; the 2026-08-26 audit confirmed preservation without rerunning pytest or the quality gate. Cached remote freshness remains unknown because no fetch was performed. |
 
 ## Latest Validation Note
+
+### 2026-08-26 Read-Only Resume Audit
+
+- Local `main` and `HEAD`: `bc04f9f2e7d3e0efd7527254fe2cf9eccdfe7cc2`.
+- Cached `origin/main`: `e8df8a46d14dbb3ca219d74741113d4cfda33668`;
+  local divergence ahead 1 and behind 0.
+- Write-free focused raw-addition and Markdown-exception check: passed.
+- Tracked diff, staged changes, and untracked files at audit closeout: 0.
+- Full pytest, canonical quality gate, Node preflight, fetch/push, provider
+  network, live vault, Hosted workflow, release, and deployment: not run.
+- Cached remote freshness is unknown
+  (`remote_freshness=UNKNOWN_NO_FETCH`); no remote adoption claim is made.
+
+### 2026-08-23 Raw-Immutability Correction
+
+- Local commit `bc04f9f2` changed only `scripts/quality_gate.py` and
+  `70_Imports/scripts/tests/test_quality_gate.py`.
+- Full OS-local pytest: 350 passed.
+- `scripts/quality_gate.py`: exit 0 with all 19 checks passed.
+- Focused raw-addition regression and existing Markdown exception: passed.
+- `git diff --check`: passed.
+- No fetch, push, provider network, broker/account/order, or live-vault action
+  was performed.
 
 ### 2026-08-18 Current Worktree
 

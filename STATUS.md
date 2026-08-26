@@ -56,6 +56,31 @@ backfill, or automatic closure.
 Use `VERIFICATION.md` for the command contract and `ACCEPTANCE_TRACE.md` for the
 durable evidence record.
 
+The 2026-08-26 read-only resume audit recorded:
+
+- local `main` and `HEAD` at `bc04f9f2e7d3e0efd7527254fe2cf9eccdfe7cc2`;
+- cached `origin/main` at `e8df8a46d14dbb3ca219d74741113d4cfda33668`,
+  with local divergence ahead 1 and behind 0; remote freshness remains unknown
+  because no fetch was performed (`remote_freshness=UNKNOWN_NO_FETCH`);
+- the `changed_entries` default path detects a newly added raw entry, while the
+  existing Markdown comparison explicitly preserves its `include_added=False`
+  exception;
+- a write-free focused in-memory check of both paths passed;
+- tracked diff, staged changes, and untracked files: 0;
+- full pytest, the canonical quality gate, Node preflight, provider network,
+  live vault, fetch/push, Hosted workflow, release, and deployment: not run.
+
+The 2026-08-23 behavior-change validation for local commit `bc04f9f2` recorded:
+
+- full OS-local pytest: 350 passed;
+- quality gate: all 19 checks passed;
+- focused raw-addition regression and existing Markdown exception: passed;
+- `git diff --check`: passed;
+- no fetch, push, provider network, broker/account/order, or live-vault action.
+
+This 2026-08-23 result is historical validation for the committed behavior. The
+2026-08-26 audit confirmed preservation without rerunning the canonical suite.
+
 The 2026-08-18 current worktree validation recorded:
 
 - split-module pytest: 349 passed;

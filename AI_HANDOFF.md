@@ -27,6 +27,18 @@ separate approval.
 
 ## Current Baseline
 
+- The 2026-08-26 read-only resume audit confirmed local `main` and `HEAD` at
+  `bc04f9f2e7d3e0efd7527254fe2cf9eccdfe7cc2`. Cached `origin/main` remains
+  `e8df8a46d14dbb3ca219d74741113d4cfda33668`; the local branch is ahead 1 and
+  behind 0, but remote freshness is unknown because no fetch was performed
+  (`remote_freshness=UNKNOWN_NO_FETCH`).
+- Commit `bc04f9f2` makes raw immutability fail closed when a raw entry is added
+  and retains the existing Markdown exception through explicit
+  `include_added=False`. Its focused regression remains present.
+- The 2026-08-23 behavior-change validation recorded 350 passing pytest tests
+  and all 19 quality-gate checks. The 2026-08-26 audit reran only a write-free
+  focused in-memory check, which passed; full pytest, the quality gate, and Node
+  preflight were not rerun.
 - The reviewed change set covers repository routing, QuickAdd schema v2,
   quality-gate cache hygiene, and test-module splitting. Use live `git status`
   and `git log` output for current commit, ahead/behind, and publication state;
@@ -111,10 +123,14 @@ unless the owner explicitly asks.
   before closing behavior changes unless explicitly out of scope.
 - Mark skipped checks as `NOT RUN` with reasons.
 - For live writes, require dry-run evidence and explicit live-write intent.
+- The raw-addition safety contract is recorded as `STK-AT-68`. Its 2026-08-23
+  canonical result was 350 passing tests and all 19 quality-gate checks. The
+  later 2026-08-26 read-only audit confirmed the committed focused behavior but
+  did not rerun pytest, the quality gate, or Node preflight.
 - The 2026-08-18 canonical validation passed 349 tests and all 19 quality-gate
   checks with the required Node preflight and zero repository Python caches.
-  No GitHub Actions run is available, so this local result is the current
-  repository verification evidence.
+  No GitHub Actions run is available, so this local result remains historical
+  repository verification evidence for that reviewed change set.
 - The private register exists, fresh OS-local dry-run evidence confirmed the
   expected holdings/source-index application, and the separately approved
   actual live write completed with matching post-write aggregates.
@@ -126,7 +142,10 @@ unless the owner explicitly asks.
 
 - The published baseline and the nine unique structure/verification commits are
   reconciled. Acceptance IDs preserve published `STK-AT-64` and use
-  `STK-AT-65` through `STK-AT-67` for the new contracts.
+  `STK-AT-65` through `STK-AT-68` for the new contracts.
+- Local commit `bc04f9f2` is not present in the cached `origin/main` ref. Remote
+  freshness and adoption remain unknown until separately approved remote
+  inspection or publication work occurs; this handoff does not authorize it.
 - Use live `git status` and `git log` for the current HEAD and ahead/behind
   state. Push, tag, release, PR, and publication remain separate owner
   decisions; live refs are the authority for whether an approved action was
