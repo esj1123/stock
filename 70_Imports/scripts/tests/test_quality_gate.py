@@ -4,7 +4,9 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import shutil
+import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -66,6 +68,7 @@ from quality_gate import (
     principal_unit_misuse_findings,
     processed_cashflows_contract_findings,
     processed_output_schema_findings,
+    quality_gate,
     performance_summary_findings,
     realized_pnl_cost_basis_findings,
     realized_pnl_review_findings,
@@ -100,7 +103,180 @@ from support import (
 )
 
 
-def test_quality_gate_live_vault_actual_write_guard_contract(tmp_path: Path):
+@pytest.fixture
+def gate_workspace(tmp_path, monkeypatch):
+    repo = tmp_path / "baseline"
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    (repo / "70_Imports" / "scripts").mkdir(parents=True)
+    monkeypatch.setattr("quality_gate.__file__", str(repo / "scripts" / "quality_gate.py"))
+    monkeypatch.setenv("STOCK_PYTEST_TMPDIR", str(runs))
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+    return repo, runs
+
+
+@pytest.mark.parametrize("other_checkout, addopts", [(True, ""), (False, "--collect-only"), (False, "-k one_test")])
+def test_quality_gate_rejects_wrong_checkout_or_incomplete_suite_before_launch(
+    gate_workspace, monkeypatch, other_checkout, addopts
+):
+    repo, runs = gate_workspace
+    monkeypatch.setenv("PYTEST_ADDOPTS", addopts)
+    target = repo.with_name("other") if other_checkout else repo
+
+    def refuse_launch(*args, **kwargs):
+        pytest.fail("An invalid gate run must not start a child process")
+
+    monkeypatch.setattr(subprocess, "run", refuse_launch)
+    assert quality_gate(target) != 0
+    assert not list(runs.iterdir())
+
+
+def test_quality_gate_leaves_existing_processed_files_and_dashboard_untouched(gate_workspace, monkeypatch, capsys):
+    repo, runs = gate_workspace
+    processed = Path("70_Imports/processed/processed_holdings.csv")
+    dashboard = Path("10_Dashboard/Portfolio.md")
+    originals = {
+        processed: b"existing result\n",
+        dashboard: f"User note\n{AUTO_START}\nexisting dashboard\n{AUTO_END}\n".encode(),
+    }
+    for name, data in originals.items():
+        (repo / name).parent.mkdir(parents=True)
+        (repo / name).write_bytes(data)
+
+    execute = subprocess.run
+    original_section = ""
+    observed = {}
+
+    def run_child(args, **kwargs):
+        nonlocal original_section
+        if args[1:3] == ["-m", "pytest"]:
+            workspace, = runs.iterdir()
+            observed["dashboard"] = (workspace / dashboard).read_text(encoding="utf-8")
+            observed["holdings"] = pd.read_csv(workspace / processed)
+            return subprocess.CompletedProcess(args, 0, stdout="nested pytest not invoked\nStock pytest complete")
+        target = (Path(kwargs["cwd"]) / args[args.index("--vault-root") + 1]).resolve()
+        assert target.parent == runs
+        original_section = (target / dashboard).read_text(encoding="utf-8").split(AUTO_START)[0]
+        return execute(args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", run_child)
+    result = quality_gate(repo)
+    output = capsys.readouterr().out
+    assert {name: (repo / name).read_bytes() for name in originals} == originals
+    assert result == 0, output
+    if os.name == "nt":
+        assert not list(runs.iterdir()), output
+    section, block = observed["dashboard"].split(AUTO_START)
+    generated, _ = block.split(AUTO_END)
+    assert original_section.strip() and section == original_section
+    assert generated.strip()
+    holdings = observed["holdings"]
+    assert holdings["balance_quantity"].tolist() == [2]
+    assert holdings["evaluation_amount"].tolist() == [200]
+
+
+def test_gate_child_does_not_write_to_substituted_workspace(gate_workspace, monkeypatch, capsys):
+    repo, runs = gate_workspace
+    other = repo / "other"
+    other.mkdir()
+    parked = repo / "parked"
+    execute = subprocess.run
+
+    def swap(args, **kwargs):
+        if args[1:3] == ["-m", "pytest"]:
+            return subprocess.CompletedProcess(args, 0, stdout="Stock pytest complete")
+        workspace, = runs.iterdir()
+        workspace.rename(parked)
+        other.rename(workspace)
+        try:
+            result = execute(args, **kwargs)
+            assert not list(workspace.iterdir())
+            assert result.returncode != 0
+            return result
+        finally:
+            workspace.rename(other)
+            parked.rename(workspace)
+
+    monkeypatch.setattr(subprocess, "run", swap)
+    assert quality_gate(repo) != 0
+    workspace, = runs.iterdir()
+    assert f"Stock quality gate retained: {workspace}" in capsys.readouterr().out
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Requires Windows directory handles")
+def test_gate_workspace_cannot_be_renamed_during_pipeline(gate_workspace, monkeypatch):
+    repo, runs = gate_workspace
+    observed = []
+
+    def attempt_rename():
+        workspace, = runs.iterdir()
+        parked = repo / "parked"
+        try:
+            workspace.rename(parked)
+        except PermissionError:
+            observed.append("protected")
+        else:
+            parked.rename(workspace)
+            pytest.fail("gate workspace can be replaced during import")
+        return 1
+
+    def run_child(args, **kwargs):
+        with monkeypatch.context() as child:
+            child.setattr(sys, "argv", args[1:])
+            child.setattr(pipeline_main, "main", attempt_rename)
+            with pytest.raises(SystemExit) as exit_info:
+                runpy.run_path(args[1], run_name="__main__")
+        return subprocess.CompletedProcess(args, exit_info.value.code, stdout="")
+
+    monkeypatch.setattr(subprocess, "run", run_child)
+    assert quality_gate(repo) != 0
+    assert observed == ["protected"]
+
+
+def test_gate_preserves_workspace_without_pytest_completion(gate_workspace, monkeypatch, capsys):
+    repo, runs = gate_workspace
+
+    def incomplete(args, cwd):
+        if args[1:3] == ["-m", "pytest"]:
+            return 0, "1 passed, 1 skipped"
+        assert Path(args[args.index("--vault-root") + 1]).parent == runs
+        return run_command(args, cwd)
+
+    monkeypatch.setattr("quality_gate.run_command", incomplete)
+    assert quality_gate(repo) != 0
+    workspace, = runs.iterdir()
+    output = capsys.readouterr().out
+    assert "[PASS] main.py all (isolated synthetic data)" in output
+    assert "[FAIL] pytest: complete pytest session not confirmed" in output
+    assert f"Stock quality gate retained: {workspace}" in output
+
+
+@pytest.mark.parametrize("keep", [True, False])
+def test_gate_retains_and_reports_requested_or_interrupted_workspace(gate_workspace, monkeypatch, capsys, keep):
+    repo, runs = gate_workspace
+    execute = subprocess.run
+
+    def interrupt_or_keep(args, **kwargs):
+        if not keep:
+            raise KeyboardInterrupt
+        if args[1:3] == ["-m", "pytest"]:
+            assert "--keep-stock-temp" in args
+            return subprocess.CompletedProcess(args, 0, stdout="Stock pytest complete")
+        return execute(args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", interrupt_or_keep)
+    if keep:
+        assert quality_gate(repo, keep_stock_temp=True) == 0
+    else:
+        with pytest.raises(KeyboardInterrupt):
+            quality_gate(repo)
+    workspace, = runs.iterdir()
+    assert f"Stock quality gate retained: {workspace}" in capsys.readouterr().out
+    assert (workspace / "10_Dashboard" / "Portfolio.md").is_file()
+
+
+def test_quality_gate_guard_works_without_access_to_system_temp(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "unavailable"))
     assert live_vault_actual_write_guard_findings(tmp_path) == []
 
 def test_quality_gate_fake_live_contract_covers_qa_rollup_evidence_counts(tmp_path: Path):
@@ -901,16 +1077,8 @@ function makeApp() {
 
     assert all(observed["reportChecks"].values())
 
-def test_run_command_preserves_environment_and_prevents_python_cache_artifacts(tmp_path: Path, monkeypatch):
-    synthetic_repo = tmp_path / "synthetic_repo"
-    synthetic_repo.mkdir()
-    (synthetic_repo / "synthetic_cache_module.py").write_text("VALUE = 7\n", encoding="utf-8")
-    (synthetic_repo / "test_synthetic_cache.py").write_text(
-        "import synthetic_cache_module\n\n"
-        "def test_value():\n"
-        "    assert synthetic_cache_module.VALUE == 7\n",
-        encoding="utf-8",
-    )
+def test_run_command_preserves_environment_and_prevents_python_cache_artifacts(synthetic_cache_repo, monkeypatch):
+    synthetic_repo = synthetic_cache_repo
     monkeypatch.setenv("STOCK_QUALITY_GATE_ENV_SENTINEL", "preserved")
 
     code, output = run_command(
@@ -935,7 +1103,7 @@ def test_run_command_preserves_environment_and_prevents_python_cache_artifacts(t
             "-p",
             "no:cacheprovider",
             "--basetemp",
-            str(tmp_path / "pytest_subprocess"),
+            str(synthetic_repo / "pytest_subprocess"),
             "test_synthetic_cache.py",
         ],
         synthetic_repo,

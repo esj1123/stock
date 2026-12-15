@@ -29,6 +29,7 @@ from nh_importer import (
 )
 from obsidian_writer import company_note_identity_key, existing_company_note_index, parse_note_frontmatter, safe_component
 from qa_checker import QA_EXCEPTION_ROLLUP_COLUMNS
+from stock_test_tree import PYTEST_COMPLETE, SyntheticTree, temp_parent
 import main as pipeline_main
 
 
@@ -1741,7 +1742,7 @@ def live_vault_actual_write_guard_findings(vault_root: Path) -> list[str]:
     if pipeline_main.live_write_guard_findings(dry_run_args, fake_live_child, fake_raw_dir, live_roots=live_roots):
         findings.append("live dry-run was blocked")
 
-    with tempfile.TemporaryDirectory(prefix="stock_dry_run_evidence_") as temp_dir:
+    with tempfile.TemporaryDirectory(prefix="stock_dry_run_evidence_", dir=vault_root, delete=False) as temp_dir:
         temp_root = Path(temp_dir)
         fake_qa_counts = {
             "exception_count": 0,
@@ -2122,15 +2123,55 @@ def check_processed_integrity(vault_root: Path, results: list[GateResult]) -> No
         write_result(results, "balance file contract", "FAIL", f"unexpected status={summary.get('total_portfolio_value_status')}")
 
 
-def quality_gate(vault_root: Path) -> int:
-    scripts_dir = vault_root / "70_Imports" / "scripts"
+def quality_gate(repo_root: Path, *, keep_stock_temp: bool = False) -> int:
+    if repo_root.resolve() != repo_root_from_script():
+        print("[FAIL] quality_gate: --vault-root must be the repository containing this script.")
+        return 1
+    if os.environ.get("PYTEST_ADDOPTS", "").strip():
+        print("[FAIL] quality_gate: run the full suite without PYTEST_ADDOPTS.")
+        return 1
+    try:
+        parent = temp_parent()
+    except OSError as exc:
+        print(f"[FAIL] quality_gate: unsafe temporary parent: {exc}")
+        return 1
+    if (
+        pipeline_main.path_is_within(parent, repo_root)
+        or pipeline_main.is_live_vault_path(parent)
+        or pipeline_main.is_google_drive_synced_path(parent)
+    ):
+        print("[FAIL] quality_gate: requires a plain temporary parent outside the repository and live vault.")
+        return 1
+
+    tree = SyntheticTree.fresh(parent, "stock-gate-", "quality gate")
+    success = False
+    try:
+        with tree.track():
+            result = _run_checks(repo_root, tree, keep_stock_temp)
+        success = result == 0 and not keep_stock_temp
+        return result
+    finally:
+        tree.finish("quality gate", success)
+
+
+def _run_checks(repo_root: Path, tree: SyntheticTree, keep_stock_temp: bool) -> int:
+    scripts_dir = repo_root / "70_Imports" / "scripts"
+    vault_root = tree.root
     raw_dir = vault_root / "70_Imports" / "raw"
+    raw_dir.mkdir(parents=True)
+    pd.DataFrame([{
+        "No": 1, "잔고유형": "stock", "상품명": "Synthetic", "상품코드": "000001",
+        "구분": "domestic", "수량": "2", "현재가": "100", "평가금액": "200",
+    }]).to_excel(raw_dir / "입출금_잔고.xlsx", index=False)
+    dashboard = vault_root / "10_Dashboard" / "Portfolio.md"
+    dashboard.parent.mkdir()
+    dashboard.write_text(f"# Synthetic portfolio\n\n{AUTO_START}\n{AUTO_END}\n", encoding="utf-8")
     results: list[GateResult] = []
 
     raw_before = snapshot_raw_files(raw_dir)
     md_before = snapshot_markdown_outside_auto(vault_root)
 
-    check_vault_local_venv(vault_root, results)
+    check_vault_local_venv(repo_root, results)
 
     live_guard_findings = live_vault_actual_write_guard_findings(vault_root)
     if live_guard_findings:
@@ -2138,28 +2179,34 @@ def quality_gate(vault_root: Path) -> int:
     else:
         write_result(results, "live vault actual-write guard", "PASS", "actual live writes require baseline/test/quality-gate/dry-run/review flags, confirmation token, and matching dry-run evidence.")
 
-    command = [sys.executable, "main.py", "all", "--vault-root", "../..", "--raw-dir", "../raw"]
+    command = [sys.executable, str(IMPORT_SCRIPTS_DIR / "stock_test_tree.py"), tree.records(), "main.py", "all",
+               "--vault-root", str(vault_root), "--raw-dir", str(raw_dir)]
     code, output = run_command(command, scripts_dir)
     if code == 0:
+        output = tree.receive(output)
+        try:
+            tree.verify()
+        except OSError:
+            write_result(results, "main.py all (isolated synthetic data)", "FAIL", "workspace ownership not confirmed")
+            return 1
         detail = output.strip().splitlines()[-1] if output.strip() else "completed"
-        write_result(results, "python main.py all --vault-root ../.. --raw-dir ../raw", "PASS", detail)
+        write_result(results, "main.py all (isolated synthetic data)", "PASS", detail)
     else:
-        write_result(results, "python main.py all --vault-root ../.. --raw-dir ../raw", "FAIL", output.strip())
+        write_result(results, "main.py all (isolated synthetic data)", "FAIL", output.strip())
+        return 1
 
-    with tempfile.TemporaryDirectory(prefix="stock_quality_pytest_") as pytest_temp:
-        pytest_command = [
-            sys.executable,
-            "-m",
-            "pytest",
-            "tests",
-            "-p",
-            "no:cacheprovider",
-            "--basetemp",
-            pytest_temp,
-        ]
-        code, output = run_command(pytest_command, scripts_dir)
+    pytest_command = [sys.executable, "-m", "pytest", "tests", "-p", "no:cacheprovider"]
+    if keep_stock_temp:
+        pytest_command.append("--keep-stock-temp")
+    code, output = run_command(pytest_command, scripts_dir)
     if code == 0:
-        detail = output.strip().splitlines()[-1] if output.strip() else "pytest completed"
+        lines = output.strip().splitlines()
+        while lines and lines[-1].startswith(("Stock pytest retained: ", "Stock pytest released: ", "Stock pytest cleanup stopped: ")):
+            print(lines.pop())
+        if not lines or lines.pop() != PYTEST_COMPLETE:
+            write_result(results, "pytest", "FAIL", "complete pytest session not confirmed")
+            return 1
+        detail = lines[-1] if lines else "pytest completed"
         write_result(results, "pytest", "PASS", detail)
     else:
         write_result(results, "pytest", "FAIL", output.strip())
@@ -2200,9 +2247,10 @@ def quality_gate(vault_root: Path) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="06_Stock development quality gate")
-    parser.add_argument("--vault-root", default=str(repo_root_from_script()), help="06_Stock vault root")
+    parser.add_argument("--vault-root", default=str(repo_root_from_script()), help="Must match this script's repository, not the output or live vault")
+    parser.add_argument("--keep-stock-temp", action="store_true", help="Retain gate and pytest evidence after success")
     args = parser.parse_args()
-    return quality_gate(Path(args.vault_root).resolve())
+    return quality_gate(Path(args.vault_root).resolve(), keep_stock_temp=args.keep_stock_temp)
 
 
 if __name__ == "__main__":

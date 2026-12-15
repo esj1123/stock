@@ -88,5 +88,6 @@ Before changing files, read these repository-level contracts in order:
 - Google Drive synced folders are side-effecting live targets.
 - Do not create `.venv`, caches, generated outputs, or temporary agent files inside the live vault or synced folder by default.
 - Use `STOCK_VENV_DIR` for an explicit virtual environment location; otherwise wrappers must use an OS-local app-data path outside the vault.
-- Use `STOCK_PYTEST_TMPDIR` or the OS-local `%LOCALAPPDATA%\06_Stock\pytest_tmp_cases` default for pytest case temp data; do not recreate `.tmp_pytest_cases` inside this repository or the live vault.
+- On Windows, use `D:\Codex\_tmp` as the pytest parent. `STOCK_PYTEST_TMPDIR` may select a plain existing directory there. Use fresh, separate case and native (`--basetemp`) paths per run, including quality-gate pytest. Never reuse or sweep earlier paths.
+- Follow `VERIFICATION.md` for cleanup. On Windows, only after confirmed success, release this run's creation-verified synthetic pytest and gate trees, including synthetic databases. Use `--keep-stock-temp` for evidence. Retain and report failed, interrupted or uncertain runs and trees with replacements, links, external inputs or unregistered items. Never sweep older outputs.
 - Live vault execution must preserve raw files, preserve user-written Markdown, and summarize `Import_Review`, `Review_Queue`, and `QA_Exceptions` after execution.

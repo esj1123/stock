@@ -599,6 +599,7 @@ def test_live_vault_entrypoint_allows_write_only_with_matching_evidence(tmp_path
     assert calls == ["import", "report", "dashboards", "company_notes", "qa"]
 
 def test_main_all_dry_run_materializes_import_report_and_qa_against_temp_processed(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     live_vault = tmp_path / "live_vault"
     raw_dir = live_vault / "70_Imports" / "raw"
     live_cache = live_vault / "70_Imports" / "cache"
@@ -678,6 +679,7 @@ def test_main_all_dry_run_materializes_import_report_and_qa_against_temp_process
     assert pipeline_main.main() == 0
     payload = json.loads(evidence_path.read_text(encoding="utf-8"))
     assert calls == ["import", "report", "dashboards", "company_notes", "qa"]
+    assert observed_processed["path"].is_relative_to(tmp_path)
     assert payload["planned_categories"]["import"]["parsed_row_count"] == 2
     assert payload["planned_categories"]["report"] == {"summary_rows": 1}
     assert payload["planned_categories"]["qa"]["exception_count"] == 1

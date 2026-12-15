@@ -17,8 +17,8 @@ if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($RepoRoot)) {
     throw "could not resolve the Git worktree root"
 }
 $VenvPython = Join-Path $env:LOCALAPPDATA "06_Stock\.venv\Scripts\python.exe"
-$env:STOCK_PYTEST_TMPDIR = Join-Path $env:LOCALAPPDATA "06_Stock\pytest_tmp_cases"
-$PytestBaseTmp = Join-Path $env:LOCALAPPDATA "06_Stock\pytest_tmp_pytest"
+$env:STOCK_PYTEST_TMPDIR = 'D:\Codex\_tmp'
+$PytestBaseTmp = Join-Path $env:STOCK_PYTEST_TMPDIR ("stock-native-" + [guid]::NewGuid().ToString("N"))
 $NodeCommand = Get-Command node -CommandType Application -ErrorAction SilentlyContinue
 
 if (-not (Test-Path -LiteralPath $VenvPython -PathType Leaf)) {
@@ -27,12 +27,15 @@ if (-not (Test-Path -LiteralPath $VenvPython -PathType Leaf)) {
 if ($null -eq $NodeCommand) {
     throw "Node.js is required for the QuickAdd contract verification"
 }
+if (-not [string]::IsNullOrWhiteSpace($env:PYTEST_ADDOPTS)) {
+    throw "Full verification requires a shell without PYTEST_ADDOPTS."
+}
 
 & $NodeCommand.Source --check (Join-Path $RepoRoot "00_Config\QuickAdd\Stock_Command_Center.js")
 if ($LASTEXITCODE -ne 0) { throw "QuickAdd JavaScript syntax check failed with exit $LASTEXITCODE" }
 
 Set-Location (Join-Path $RepoRoot "70_Imports\scripts")
-& $VenvPython -B -m pytest -p no:cacheprovider --basetemp $PytestBaseTmp
+& $VenvPython -B -m pytest tests -p no:cacheprovider --basetemp $PytestBaseTmp
 if ($LASTEXITCODE -ne 0) { throw "pytest failed with exit $LASTEXITCODE" }
 
 Set-Location $RepoRoot
@@ -57,10 +60,54 @@ git status --short --branch
 if ($LASTEXITCODE -ne 0) { throw "git status failed with exit $LASTEXITCODE" }
 ```
 
-The quality gate runs the import pipeline against the repository baseline,
-executes pytest, checks raw immutability, checks generated Markdown outside-block
-preservation, validates processed output contracts, and scans generated Markdown
-AUTO-GENERATED blocks for sensitive-pattern candidates.
+Use a fresh native path for every invocation, including focused reruns. The
+Windows parent must already exist under `D:\Codex\_tmp` and must not use links.
+Do not pre-create `--basetemp`. Stock's test fixtures create separate case
+and native directories; the quality gate lets them choose a fresh native path.
+
+After successful teardown and a successful session result, Windows pytest
+releases only its own `stock-cases-*` and native trees. The gate uses the same
+rule for its synthetic `stock-gate-*` workspace. To keep successful evidence,
+append `--keep-stock-temp` to pytest or to the gate (also forwarded to its
+pytest child). A failed, interrupted, skipped or otherwise unconfirmed run is
+not eligible. Hard termination can prevent the exit report.
+
+The test harness records identities at creation, not by adopting the contents
+of a directory at exit. This includes synthetic SQLite files only when their
+creation is tracked. It checks the entire tree without following links and
+holds Windows handles through identity revalidation and disposal. Replacement,
+reparse points, multiple file links, unknown entries, external copies and
+inaccessible items stop cleanup. The synthetic cache modules also require their
+original bytes and metadata. Only empty directories can be released without
+Windows handle support. New native writers that bypass the tracked Python
+creation operations must supply creation evidence or their output stays
+unregistered. Use synthetic inputs only; never put personal data, real
+databases or backups in a test workspace.
+
+The harness observes Python file and SQLite inputs during fixture setup, the
+test and teardown for Stock and native temp fixtures. It recognizes the
+baseline principal-rules reference and temporary workbook XML created by the
+writer, without claiming either for deletion. It is not a sandbox for arbitrary
+native I/O, preloaded data or external processes. Do not import such data into
+the test trees. The gate requires the pytest completion signal as well as a
+zero exit code; a partial collection is not a full verification.
+
+Report `Stock pytest retained:` and `Stock quality gate retained:` paths.
+Verify the absence of `released:` roots; do not remove retained paths, old
+runs or shared parent directories. This is not permission to sweep temp data.
+
+The quality gate accepts only its own repository as `--vault-root`. Run the
+full checks without `PYTEST_ADDOPTS` so inherited options cannot select just
+part of the suite or collect tests without running them.
+
+The quality gate runs the repository code and pytest, but uses a fresh
+`stock-gate-*` directory under the test parent for pipeline data. It creates a
+synthetic holdings workbook and a dashboard with a user section there. It does
+not use the repository's raw inputs, processed data or dashboards as fixtures.
+The gate checks raw immutability, Markdown outside-block preservation, processed
+output contracts and sensitive-pattern candidates in generated blocks there.
+The pipeline child returns its creation identities to the gate. Missing proof
+prevents workspace cleanup even if the pipeline returns zero.
 
 Node.js is a required verification dependency because pytest executes the
 QuickAdd JavaScript report contract. Missing Node.js is a verification failure,
